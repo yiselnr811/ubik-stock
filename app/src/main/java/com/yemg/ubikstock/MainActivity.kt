@@ -1,5 +1,13 @@
 package com.yemg.ubikstock
 
+import androidx.compose.runtime.LaunchedEffect
+
+import androidx.compose.foundation.layout.heightIn
+
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.foundation.rememberScrollState
+
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -47,7 +55,12 @@ class MainActivity : ComponentActivity() {
                 var editing by remember { mutableStateOf<Product?>(null) }
                 var deleting by remember { mutableStateOf<Product?>(null) }
                 var cancelling by remember { mutableStateOf<Sale?>(null) }
+                var selectedSale by remember { mutableStateOf<Sale?>(null) }
+                var selectedSaleLines by remember { mutableStateOf<List<Line>>(emptyList()) }
                 val context = LocalContext.current
+                LaunchedEffect(selectedSale?.id) {
+                    selectedSaleLines = selectedSale?.let { db.dao().lines(it.id) } ?: emptyList()
+                }
                 Scaffold(bottomBar = {
                     NavigationBar {
                         listOf("📦" to "Inventario", "🛒" to "Venta", "📊" to "Reportes", "⚙️" to "Más").forEachIndexed { i, (icon, label) ->
@@ -92,12 +105,23 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             } else items(sales, key = { it.id }) { s ->
-                                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                Card(
+                                    Modifier.fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .clickable { selectedSale = s }
+                                ) {
                                     Column(Modifier.padding(14.dp)) {
-                                        Text("Venta ${s.id.take(8)} · ${money(s.total)}")
+                                        Text("Pedido ${s.id.take(8)} · ${money(s.total)}",
+                                            style = MaterialTheme.typography.titleMedium)
                                         Text("${DateFormat.getDateTimeInstance().format(Date(s.date))} · ${s.payment}")
-                                        if (s.cancelled) Text("CANCELADA", color = Color(0xFFF97316))
-                                        else TextButton({ cancelling = s }) { Text("Cancelar venta") }
+                                        Text("Toca para consultar los artículos")
+                                        if (s.cancelled) {
+                                            Text("CANCELADA", color = Color(0xFFF97316))
+                                        } else {
+                                            TextButton({ cancelling = s }) {
+                                                Text("Cancelar venta")
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -106,7 +130,53 @@ class MainActivity : ComponentActivity() {
                 }
                 editing?.let { p -> ProductDialog(p, { editing = null }) { launchTask { db.dao().save(it); editing = null } } }
                 deleting?.let { p -> Confirm("¿Eliminar ${p.name}?", { deleting = null }) { launchTask { db.dao().delete(p); cart = cart - p.id; deleting = null } } }
-                cancelling?.let { s -> Confirm("¿Cancelar la venta y reponer inventario?", { cancelling = null }) { launchTask { db.cancel(s.id); cancelling = null } } }
+                cancelling?.let { s ->
+                    Confirm("¿Cancelar la venta y reponer inventario?", { cancelling = null }) {
+                        launchTask { db.cancel(s.id); cancelling = null }
+                    }
+                }
+
+                selectedSale?.let { sale ->
+                    val cost = selectedSaleLines.sumOf { it.cost * it.qty }
+                    val gross = selectedSaleLines.sumOf { (it.price - it.cost) * it.qty }
+
+                    AlertDialog(
+                        onDismissRequest = { selectedSale = null },
+                        title = { Text("Detalle del pedido ${sale.id.take(8)}") },
+                        text = {
+                            Column(
+                                Modifier.heightIn(max = 420.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Text(DateFormat.getDateTimeInstance().format(Date(sale.date)))
+                                Text("Pago: ${sale.payment}")
+                                Text(if (sale.cancelled) "Estado: CANCELADA" else "Estado: COMPLETADA")
+
+                                Spacer(Modifier.height(12.dp))
+                                Text("ARTÍCULOS", style = MaterialTheme.typography.titleMedium)
+
+                                if (selectedSaleLines.isEmpty()) {
+                                    Text("No hay artículos registrados en este pedido.")
+                                } else {
+                                    selectedSaleLines.forEach { line ->
+                                        Column(Modifier.padding(vertical = 6.dp)) {
+                                            Text(line.name, style = MaterialTheme.typography.titleSmall)
+                                            Text("${line.qty} × ${money(line.price)} = ${money(line.price * line.qty)}")
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+                                Text("Total de la venta: ${money(sale.total)}")
+                                Text("Costo de mercancía: ${money(cost)}")
+                                Text("Ganancia bruta: ${money(gross)}")
+                            }
+                        },
+                        confirmButton = {
+                            TextButton({ selectedSale = null }) { Text("Cerrar pedido") }
+                        }
+                    )
+                }
             }
         }
     }
