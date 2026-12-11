@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        if (tab == 3) More(db, products, sales) { run(it) }
+                        if (tab == 3) More(db, products, sales) { task -> launchTask { task() } }
                         else LazyColumn {
                             if (tab < 2) items(products.filter { it.name.contains(query, true) }, key = { it.id }) { p ->
                                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
