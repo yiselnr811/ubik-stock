@@ -21,7 +21,7 @@ import java.util.Date
 
 class MainActivity : ComponentActivity() {
     private var busy = false
-    private fun run(block: suspend () -> Unit) {
+    private fun launchTask(block: suspend () -> Unit) {
         if (busy) return
         busy = true
         lifecycleScope.launch {
@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
                             Text("Total: ${money(total)}", style = MaterialTheme.typography.headlineSmall)
                             Row {
                                 listOf("Efectivo", "Transferencia").forEach { method ->
-                                    Button({ run { db.sell(cart, method); cart = emptyMap() } }, Modifier.padding(end = 8.dp),
+                                    Button({ launchTask { db.sell(cart, method); cart = emptyMap() } }, Modifier.padding(end = 8.dp),
                                         enabled = cart.isNotEmpty()) { Text(method) }
                                 }
                                 TextButton({ cart = emptyMap() }) { Text("Vaciar") }
@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
                             Text("Compartir PDF de ventas:")
                             Row {
                                 listOf(1 to "Hoy", 7 to "7 días", 15 to "Quinc.", 30 to "Mes").forEach { (d, label) ->
-                                    TextButton({ run { shareReport(context, "Ventas: $label", db.dao().linesSince(periodStart(d))) } }) { Text(label) }
+                                    TextButton({ launchTask { shareReport(context, "Ventas: $label", db.dao().linesSince(periodStart(d))) } }) { Text(label) }
                                 }
                             }
                         }
@@ -104,9 +104,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                editing?.let { p -> ProductDialog(p, { editing = null }) { run { db.dao().save(it); editing = null } } }
-                deleting?.let { p -> Confirm("¿Eliminar ${p.name}?", { deleting = null }) { run { db.dao().delete(p); cart = cart - p.id; deleting = null } } }
-                cancelling?.let { s -> Confirm("¿Cancelar la venta y reponer inventario?", { cancelling = null }) { run { db.cancel(s.id); cancelling = null } } }
+                editing?.let { p -> ProductDialog(p, { editing = null }) { launchTask { db.dao().save(it); editing = null } } }
+                deleting?.let { p -> Confirm("¿Eliminar ${p.name}?", { deleting = null }) { launchTask { db.dao().delete(p); cart = cart - p.id; deleting = null } } }
+                cancelling?.let { s -> Confirm("¿Cancelar la venta y reponer inventario?", { cancelling = null }) { launchTask { db.cancel(s.id); cancelling = null } } }
             }
         }
     }
