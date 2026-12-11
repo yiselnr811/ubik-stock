@@ -7,12 +7,12 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  build:
-    name: Build unsigned APK
+  build-and-sign:
+    name: Build and Sign with YEMG Master
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -25,15 +25,15 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
+        shell: bash
         run: |
-          export ANDROID_HOME=/usr/local/lib/android/sdk
-          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH
-
-          yes | sdkmanager --licenses
-
-          sdkmanager \
-            "platforms;android-34" \
-            "build-tools;35.0.0"
+          set -euo pipefail
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> "$GITHUB_ENV"
+          echo "/usr/local/lib/android/sdk/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER="$(find /usr/local/lib/android/sdk/cmdline-tools -type f -name sdkmanager | sort -V | tail -1)"
+          test -x "$SDKMANAGER"
+          "$SDKMANAGER" --sdk_root=/usr/local/lib/android/sdk --licenses <<< "$(printf 'y\n%.0s' {1..100})"
+          "$SDKMANAGER" --sdk_root=/usr/local/lib/android/sdk "platforms;android-34" "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -43,25 +43,69 @@ jobs:
       - name: Run tests
         run: gradle testDebugUnitTest
 
-      - name: Build unsigned Release APK
+      - name: Build Release APK
         run: gradle assembleRelease
 
-      - name: Upload unsigned APK
+      - name: Prepare YEMG master keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" || { echo "Falta ANDROID_KEYSTORE_BASE64"; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/yemg-master.jks"
+          test -s "$RUNNER_TEMP/yemg-master.jks"
+
+      - name: Sign and verify APK
+        shell: bash
+        env:
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          test -n "$KEY_ALIAS" || { echo "Falta ANDROID_KEY_ALIAS"; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "Falta ANDROID_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "Falta ANDROID_KEY_PASSWORD"; exit 1; }
+
+          SDK="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$SDK/zipalign"
+          test -x "$SDK/apksigner"
+
+          mkdir -p signed
+          count=0
+
+          while IFS= read -r -d '' apk; do
+            output="signed/UBIK-STOCK-release.apk"
+            aligned="$RUNNER_TEMP/ubik-stock-aligned.apk"
+
+            "$SDK/zipalign" -f -p 4 "$apk" "$aligned"
+
+            "$SDK/apksigner" sign \
+              --ks "$RUNNER_TEMP/yemg-master.jks" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:STORE_PASSWORD \
+              --key-pass env:KEY_PASSWORD \
+              --out "$output" \
+              "$aligned"
+
+            "$SDK/apksigner" verify --verbose "$output"
+            count=$((count + 1))
+          done < <(find app/build/outputs/apk/release -type f -name '*.apk' -print0)
+
+          test "$count" -gt 0 || { echo "No se encontró ningún APK Release"; exit 1; }
+          echo "APK firmado y verificado correctamente."
+
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: unsigned-apk
-          path: app/build/outputs/apk/release/*unsigned*.apk
+          name: UBIK-STOCK-APK-FIRMADA-YEMG
+          path: signed/*.apk
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 30
 
-  sign:
-    name: Sign APK with YEMG Central System
-    needs: build
-
-    uses: yiselnr811/YEMG-SIGNATURE-SYSTEM/.github/workflows/sign-apk.yml@main
-
-    secrets:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Remove private key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/yemg-master.jks" "$RUNNER_TEMP/ubik-stock-aligned.apk"
